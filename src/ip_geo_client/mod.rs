@@ -27,7 +27,7 @@ pub trait GetGeoIpInfo {
     /// Get the geoip info for a batch of IPs
     fn batch_get_ip_info(
         &self,
-        ips: &Vec<IpAddr>,
+        ips: &[IpAddr],
     ) -> impl std::future::Future<Output = Result<Vec<GeoIpResponse>, impl Error>> + Send;
 }
 
@@ -53,7 +53,12 @@ pub enum IpGeoProviderType {
 
 impl Default for IpGeoProviderType {
     fn default() -> Self {
-        Self::MMDB
+        #[cfg(feature = "mmdb")]
+        return Self::MMDB;
+        #[cfg(all(not(feature = "mmdb"), feature = "ip-api"))]
+        return Self::IpApi;
+        #[cfg(all(not(feature = "mmdb"), not(feature = "ip-api")))]
+        return Self::None;
     }
 }
 
@@ -96,7 +101,7 @@ impl<T: GetGeoIpInfo> GetGeoIpInfo for IpGeoProvider<T> {
 
     fn batch_get_ip_info(
         &self,
-        ips: &Vec<IpAddr>,
+        ips: &[IpAddr],
     ) -> impl std::future::Future<Output = Result<Vec<GeoIpResponse>, impl Error>> + Send {
         self.0.batch_get_ip_info(ips)
     }

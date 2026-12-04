@@ -3,7 +3,6 @@ name = "dns-geolocation-checker"
 version = "0.2.1"
 edition = "2021"
 description = "A tool to check the geolocation of a domain based on its DNS records."
-homepage = "https://github.com/single9/dns-geolocation-checker"
 repository = "https://github.com/single9/dns-geolocation-checker"
 license = "MIT"
 readme = "README.md"
@@ -26,9 +25,7 @@ serde = { version = "1.0.204", features = ["serde_derive"] }
 serde_json = "1.0.120"
 tokio = { version = "1.38.0", features = ["full"] }
 toml = "0.8.14"
-hickory-resolver = "0.24.1"
-hickory-client = "0.24.1"
-hickory-proto = "0.24.1"
-rand = "0.8.5"
+hickory-net = "0.26.4"
+hickory-proto = "0.26.4"
 futures = "0.3.30"
-maxminddb = { version = "0.24.0", optional = true }
+maxminddb = { version = "0.33.0", optional = true }

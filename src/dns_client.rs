@@ -1,20 +1,19 @@
 #![allow(dead_code)]
 
 use std::fmt::Debug;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use hickory_client::client::AsyncClient;
-use hickory_proto::rr::RData;
-use hickory_proto::xfer::FirstAnswer;
-use hickory_proto::DnsHandle;
+use hickory_net::client::Client;
+use hickory_net::runtime::TokioRuntimeProvider;
+use hickory_net::udp::UdpClientStream;
+use hickory_net::xfer::FirstAnswer;
+use hickory_net::DnsHandle;
+use hickory_proto::rr::{Name, RData};
 use hickory_proto::{
-    op::{Edns, Message, MessageType, OpCode, Query},
+    op::{Edns, Message, Query},
     rr::{rdata::opt::EdnsOption, DNSClass, RecordType},
-    udp::UdpClientStream,
 };
-use hickory_resolver::Name;
-use tokio::net::UdpSocket;
 
 /// The address of a DNS server
 ///
@@ -33,8 +32,8 @@ impl DnsServerAddr {
     /// Get the address of the DNS server
     pub fn addr(&self) -> SocketAddr {
         match *self {
-            DnsServerAddr::Google => ("8.8.8.8", 53).to_socket_addrs().unwrap().next().unwrap(),
-            DnsServerAddr::CloudFlare => ("1.1.1.1", 53).to_socket_addrs().unwrap().next().unwrap(),
+            DnsServerAddr::Google => SocketAddr::from(([8, 8, 8, 8], 53)),
+            DnsServerAddr::CloudFlare => SocketAddr::from(([1, 1, 1, 1], 53)),
             DnsServerAddr::Custom(addr) => addr,
         }
     }
@@ -43,16 +42,15 @@ impl DnsServerAddr {
 #[derive(Clone)]
 pub struct DnsClient {
     /// The DNS client
-    client: Arc<AsyncClient>,
+    client: Arc<Client<TokioRuntimeProvider>>,
 }
 
 impl DnsClient {
     /// Create a new DNS client
     pub async fn new(resolver: DnsServerAddr) -> Self {
         let addr = resolver.addr();
-        let stream = UdpClientStream::<UdpSocket>::new(addr);
-        let client = AsyncClient::connect(stream);
-        let (client, bg) = client.await.expect("client failed to connect");
+        let stream = UdpClientStream::builder(addr, TokioRuntimeProvider::default()).build();
+        let (client, bg) = Client::from_sender(stream);
 
         tokio::spawn(bg);
 
@@ -69,32 +67,23 @@ impl DnsClient {
     ) -> anyhow::Result<Vec<IpAddr>> {
         let name = Name::from_ascii(domain)?;
         let mut edns = Edns::new();
+        edns.set_max_payload(1232).set_version(0);
         edns.options_mut()
             .insert(EdnsOption::Subnet(subnet.parse()?));
 
-        let mut msg = Message::new();
-        msg.add_query({
-            let mut query = Query::query(name.clone(), RecordType::A);
-            query.set_query_class(DNSClass::IN);
-            query
-        })
-        .set_id(rand::random::<u16>())
-        .set_message_type(MessageType::Query)
-        .set_op_code(OpCode::Query)
-        .set_recursion_desired(true)
-        .set_edns(edns)
-        .extensions_mut()
-        .get_or_insert_with(Edns::new)
-        .set_max_payload(1232)
-        .set_version(0);
+        let mut msg = Message::query();
+        let mut query = Query::query(name, RecordType::A);
+        query.set_query_class(DNSClass::IN);
+        msg.metadata.recursion_desired = true;
+        msg.add_query(query).set_edns(edns);
 
-        let dns_res = self.client.send(msg).first_answer().await?;
+        let dns_res = self.client.send(msg.into()).first_answer().await?;
         let result = dns_res
-            .answers()
-            .into_iter()
-            .map(|record| match record.data() {
-                Some(&RData::A(ref address)) => IpAddr::from(address.0),
-                _ => panic!("Expected A record, got: {:?}", record.data()),
+            .answers
+            .iter()
+            .filter_map(|record| match &record.data {
+                RData::A(address) => Some(IpAddr::from(address.0)),
+                _ => None,
             })
             .collect::<Vec<IpAddr>>();
 
@@ -130,7 +119,7 @@ impl DnsResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::net::{Ipv4Addr, SocketAddrV4, ToSocketAddrs};
 
     #[tokio::test]
     async fn test_dns_server_addr_google() {

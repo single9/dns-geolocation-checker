@@ -132,6 +132,12 @@ pub struct IpGeoCheckerBuilder {
     config: Config,
 }
 
+impl Default for IpGeoCheckerBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IpGeoCheckerBuilder {
     pub fn new() -> Self {
         Self {
@@ -185,59 +191,96 @@ impl<T: GetGeoIpInfo + Clone> IpGeoChecker<T> {
     /// Check the Geo IP of the domains
     pub async fn check(&self) -> Vec<IpGeoCheckerTestedData> {
         let resolver = self.dns_resolver.connect().await;
-        let test_subnets = self.config.test_subnets.clone();
-        let domains = self
-            .config
-            .domain
-            .iter()
-            .map(|d| d.clone())
-            .collect::<Vec<DomainConfig>>();
+        let test_subnets = &self.config.test_subnets;
 
         let mut tasks = vec![];
-        for domain in domains.into_iter() {
-            domain.geo_routing.into_iter().for_each(|geo| {
-                let subnets = test_subnets.get(&geo.to_string()).unwrap().subnets.clone();
-                subnets.into_iter().for_each(|subnet| {
+        let mut immediate_errors = vec![];
+
+        for domain in &self.config.domain {
+            for geo in &domain.geo_routing {
+                let Some(country_cfg) = test_subnets.get(geo) else {
+                    let mut err_data = IpGeoCheckerTestedData::default();
+                    err_data
+                        .set_host(&domain.host)
+                        .set_expected(geo);
+                    err_data.error = Some(format!(
+                        "Missing test_subnets configuration for country '{geo}'"
+                    ));
+                    immediate_errors.push(err_data);
+                    continue;
+                };
+
+                for subnet in &country_cfg.subnets {
                     let host = domain.host.clone();
                     let c_geo = geo.clone();
                     let c_resolver = resolver.clone();
                     let c_subnet = subnet.clone();
 
                     tasks.push(async move {
-                        let ips = c_resolver
-                            .resolve_with_subnet(&host.to_string(), &c_subnet.clone())
-                            .await
-                            .unwrap();
+                        let ips = match c_resolver.resolve_with_subnet(&host, &c_subnet).await {
+                            Ok(ips) => ips,
+                            Err(err) => {
+                                let mut err_data = IpGeoCheckerTestedData::default();
+                                err_data
+                                    .set_host(&host)
+                                    .set_subnet(&c_subnet)
+                                    .set_expected(&c_geo);
+                                err_data.error = Some(format!("DNS resolution failed: {err}"));
+                                return vec![err_data];
+                            }
+                        };
 
-                        let geoip_results = self
-                            .client
-                            .batch_get_ip_info(&ips)
-                            .await
-                            .unwrap()
-                            .iter()
-                            .map(|ip| {
-                                IpGeoCheckerTestedData::default()
-                                    .set_host(&host.to_string())
-                                    .set_ip(ip.query.parse().unwrap())
-                                    .set_geoip(ip.clone())
-                                    .set_subnet(&c_subnet.clone())
-                                    .set_expected(c_geo.as_str())
-                                    .set_actual(ip.country_code.as_str())
-                                    .test()
+                        let geoip_list = match self.client.batch_get_ip_info(&ips).await {
+                            Ok(list) => list,
+                            Err(err) => {
+                                let mut err_data = IpGeoCheckerTestedData::default();
+                                err_data
+                                    .set_host(&host)
+                                    .set_subnet(&c_subnet)
+                                    .set_expected(&c_geo);
+                                err_data.error = Some(format!("GeoIP lookup failed: {err}"));
+                                return vec![err_data];
+                            }
+                        };
+
+                        geoip_list
+                            .into_iter()
+                            .map(|ip_info| {
+                                let mut tested = IpGeoCheckerTestedData::default();
+                                tested
+                                    .set_host(&host)
+                                    .set_geoip(ip_info.clone())
+                                    .set_subnet(&c_subnet)
+                                    .set_expected(&c_geo)
+                                    .set_actual(&ip_info.country_code);
+
+                                match ip_info.query.parse::<IpAddr>() {
+                                    Ok(parsed_ip) => {
+                                        tested.set_ip(parsed_ip);
+                                        tested.test()
+                                    }
+                                    Err(err) => {
+                                        tested.error = Some(format!(
+                                            "Invalid IP '{}' in GeoIP response: {err}",
+                                            ip_info.query
+                                        ));
+                                        tested
+                                    }
+                                }
                             })
-                            .collect::<Vec<IpGeoCheckerTestedData>>();
-
-                        geoip_results
+                            .collect::<Vec<IpGeoCheckerTestedData>>()
                     });
-                });
-            });
+                }
+            }
         }
 
-        futures::future::join_all(tasks)
+        let mut results: Vec<IpGeoCheckerTestedData> = futures::future::join_all(tasks)
             .await
             .into_iter()
             .flatten()
-            .collect()
+            .collect();
+        results.extend(immediate_errors);
+        results
     }
 }
 
@@ -302,5 +345,63 @@ mod tests {
         let mut data = IpGeoCheckerTestedData::default();
         data.set_expected("US").set_actual("CA");
         assert!(data.test().is_err());
+    }
+
+    #[derive(Clone)]
+    struct MockGeoProvider;
+
+    impl GetGeoIpInfo for MockGeoProvider {
+        #[allow(refining_impl_trait)]
+        async fn get_geoip_info(&self, ip: IpAddr) -> Result<GeoIpResponse, std::io::Error> {
+            Ok(GeoIpResponse {
+                query: ip.to_string(),
+                country_code: "US".to_string(),
+                ..Default::default()
+            })
+        }
+
+        #[allow(refining_impl_trait)]
+        async fn batch_get_ip_info(
+            &self,
+            ips: &[IpAddr],
+        ) -> Result<Vec<GeoIpResponse>, std::io::Error> {
+            Ok(ips
+                .iter()
+                .map(|ip| GeoIpResponse {
+                    query: ip.to_string(),
+                    country_code: "US".to_string(),
+                    ..Default::default()
+                })
+                .collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_check_handles_missing_subnet_and_dns_error_without_panic() {
+        let mut test_subnets = std::collections::HashMap::new();
+        test_subnets.insert(
+            "bad".to_string(),
+            crate::configs_parser::RoutingCountryConfig {
+                subnets: vec!["not_a_subnet".to_string()],
+            },
+        );
+        let config = Config {
+            test_subnets,
+            domain: vec![DomainConfig {
+                host: "example.com".to_string(),
+                geo_routing: vec!["missing_country".to_string(), "bad".to_string()],
+            }],
+            ..Default::default()
+        };
+
+        let checker = IpGeoChecker {
+            client: IpGeoProvider(MockGeoProvider),
+            dns_resolver: DnsResolver::Google,
+            config,
+        };
+
+        let results = checker.check().await;
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| r.is_err()));
     }
 }

@@ -74,7 +74,7 @@ impl ConfigParser<Config> {
     /// Create a new ConfigParser with the contents of a file
     pub fn new_with_path<T: ToString>(path: T) -> ConfigParser<Config> {
         let contents =
-            fs::read_to_string(&path.to_string()).expect("Should have been able to read the file");
+            fs::read_to_string(path.to_string()).expect("Should have been able to read the file");
 
         ConfigParser {
             config: ConfigParser::parse(contents),
@@ -91,8 +91,8 @@ impl ConfigParser<Config> {
 mod tests {
     use super::*;
     use std::fs;
-    const TEMP_DIR_PATH: &'static str = "./temp";
-    const TEMP_PATH: &'static str = "./temp/domain.toml";
+    const TEMP_DIR_PATH: &str = "./temp";
+    const TEMP_PATH: &str = "./temp/domain.toml";
 
     fn setup() {
         if fs::read_dir(TEMP_DIR_PATH).is_err() {
