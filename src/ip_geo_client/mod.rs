@@ -9,9 +9,9 @@ pub mod ip_api_client;
 #[cfg(feature = "mmdb")]
 pub mod mmdb_client;
 
-pub trait NewProvider {
+pub trait NewProvider: Sized {
     /// Create a new instance of the provider
-    fn new(config: &Config) -> Self;
+    fn new(config: &Config) -> anyhow::Result<Self>;
 
     /// Get the provider type
     fn get_provider_type(&self) -> String;
@@ -123,7 +123,7 @@ impl IpGeoClient {
     /// use dns_geolocation_checker::configs_parser::Config;
     ///
     /// let config = Config::default();
-    /// let mmdb_client = IpGeoClient::with_provider::<MMDBClient>(&config);
+    /// let mmdb_client = IpGeoClient::with_provider::<MMDBClient>(&config).unwrap();
     ///
     /// assert_eq!(mmdb_client.get_provider_type(), IpGeoProviderType::MMDB.to_string());
     /// ```
@@ -136,15 +136,15 @@ impl IpGeoClient {
     /// use dns_geolocation_checker::configs_parser::Config;
     ///
     /// let config = Config::default();
-    /// let ipapi_client = IpGeoClient::with_provider::<IpApiClient>(&config);
+    /// let ipapi_client = IpGeoClient::with_provider::<IpApiClient>(&config).unwrap();
     ///
     /// assert_eq!(ipapi_client.get_provider_type(), IpGeoProviderType::IpApi.to_string());
     /// ```
     ///
-    pub fn with_provider<T>(config: &Config) -> IpGeoProvider<T>
+    pub fn with_provider<T>(config: &Config) -> anyhow::Result<IpGeoProvider<T>>
     where
         T: GetGeoIpInfo + NewProvider + Clone,
     {
-        IpGeoProvider(T::new(config))
+        Ok(IpGeoProvider(T::new(config)?))
     }
 }

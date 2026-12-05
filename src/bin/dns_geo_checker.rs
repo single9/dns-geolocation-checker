@@ -34,8 +34,8 @@ fn print_tested_data(data: &[IpGeoCheckerTestedData]) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let path = env::var("CONFIG_PATH").unwrap_or("./configs/config.toml".to_string());
-    let parser = ConfigParser::new_with_path(path);
+    let path = env::var("CONFIG_PATH").unwrap_or_else(|_| "./configs/config.toml".to_string());
+    let parser = ConfigParser::new_with_path(path)?;
     let config = parser.config();
     let geo_ip_provider = config.ip_geo_provider.clone();
     let data = match geo_ip_provider {
@@ -43,7 +43,7 @@ async fn main() -> Result<()> {
         IpGeoProviderType::IpApi => {
             IpGeoChecker::<IpApiClient>::new()
                 .config(config)
-                .with_ip_api_client()
+                .with_ip_api_client()?
                 .check()
                 .await
         }
@@ -51,11 +51,11 @@ async fn main() -> Result<()> {
         IpGeoProviderType::MMDB => {
             IpGeoChecker::<MMDBClient>::new()
                 .config(config)
-                .with_mmdb_client()
+                .with_mmdb_client()?
                 .check()
                 .await
         }
-        _ => panic!(
+        _ => anyhow::bail!(
             "[Error] Invalid IP Geo Provider. Please add a valid provider in the config file."
         ),
     };

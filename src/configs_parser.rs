@@ -58,27 +58,26 @@ impl<C: for<'a> Deserialize<'a>> ConfigParser<C> {
     /// geo_routing = ["us"]
     /// "#;
     ///
-    /// let config: Config = ConfigParser::parse(test_config.to_string());
+    /// let config: Config = ConfigParser::parse(test_config.to_string()).unwrap();
     ///
     /// assert_eq!(config.domain.len(), 1);
     /// assert_eq!(config.test_subnets.len(), 1);
     /// assert_eq!(config.domain[0].host, "google.com");
     /// assert_eq!(config.test_subnets.get("us").unwrap().subnets[0], "44.208.193.0/24");
     /// ```
-    pub fn parse(contents: String) -> C {
-        toml::from_str(&contents).unwrap()
+    pub fn parse(contents: String) -> anyhow::Result<C> {
+        Ok(toml::from_str(&contents)?)
     }
 }
 
 impl ConfigParser<Config> {
     /// Create a new ConfigParser with the contents of a file
-    pub fn new_with_path<T: ToString>(path: T) -> ConfigParser<Config> {
-        let contents =
-            fs::read_to_string(path.to_string()).expect("Should have been able to read the file");
+    pub fn new_with_path<T: ToString>(path: T) -> anyhow::Result<ConfigParser<Config>> {
+        let contents = fs::read_to_string(path.to_string())?;
 
-        ConfigParser {
-            config: ConfigParser::parse(contents),
-        }
+        Ok(ConfigParser {
+            config: ConfigParser::parse(contents)?,
+        })
     }
 
     /// Get the parsed config
@@ -120,7 +119,7 @@ mod tests {
     fn test_new_with_path() {
         setup();
 
-        let parser = ConfigParser::new_with_path(TEMP_PATH);
+        let parser = ConfigParser::new_with_path(TEMP_PATH).unwrap();
         let config = parser.config();
         assert_eq!(config.domain.len(), 1);
         assert_eq!(config.test_subnets.len(), 1);
@@ -146,7 +145,7 @@ mod tests {
             geo_routing = ["us"]
         "#;
 
-        let config: Config = ConfigParser::parse(test_config.to_string());
+        let config: Config = ConfigParser::parse(test_config.to_string()).unwrap();
         assert_eq!(config.domain.len(), 1);
         assert_eq!(config.test_subnets.len(), 1);
         assert_eq!(config.domain[0].host, "google.com");

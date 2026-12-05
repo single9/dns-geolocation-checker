@@ -14,17 +14,16 @@ pub struct IpApiClient {
 }
 
 impl NewProvider for IpApiClient {
-    fn new(_: &Config) -> Self {
+    fn new(_: &Config) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .timeout(DEFAULT_REQUEST_TIMEOUT)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .build()?;
 
-        Self {
+        Ok(Self {
             api_base: "http://ip-api.com".to_string(),
             client: Arc::new(client),
-        }
+        })
     }
 
     fn get_provider_type(&self) -> String {

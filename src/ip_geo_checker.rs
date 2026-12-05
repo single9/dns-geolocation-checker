@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use serde::Deserialize;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use crate::configs_parser::{Config, DomainConfig};
 use crate::dns_client::DnsResolver;
@@ -50,7 +50,7 @@ impl Default for IpGeoCheckerTestedData {
     fn default() -> Self {
         Self {
             host: "".to_string(),
-            ip: "0.0.0.0".parse().unwrap(),
+            ip: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             geoip: GeoIpResponse::default(),
             subnet: "".to_string(),
             expected: "".to_string(),
@@ -157,21 +157,21 @@ impl IpGeoCheckerBuilder {
     }
 
     #[cfg(feature = "ip-api")]
-    pub fn with_ip_api_client(&mut self) -> IpGeoChecker<IpApiClient> {
-        IpGeoChecker {
-            client: IpGeoClient::with_provider::<IpApiClient>(&self.config),
+    pub fn with_ip_api_client(&mut self) -> anyhow::Result<IpGeoChecker<IpApiClient>> {
+        Ok(IpGeoChecker {
+            client: IpGeoClient::with_provider::<IpApiClient>(&self.config)?,
             dns_resolver: self.dns_resolver.clone(),
             config: self.config.clone(),
-        }
+        })
     }
 
     #[cfg(feature = "mmdb")]
-    pub fn with_mmdb_client(&mut self) -> IpGeoChecker<MMDBClient> {
-        IpGeoChecker {
-            client: IpGeoClient::with_provider::<MMDBClient>(&self.config),
+    pub fn with_mmdb_client(&mut self) -> anyhow::Result<IpGeoChecker<MMDBClient>> {
+        Ok(IpGeoChecker {
+            client: IpGeoClient::with_provider::<MMDBClient>(&self.config)?,
             dns_resolver: self.dns_resolver.clone(),
             config: self.config.clone(),
-        }
+        })
     }
 }
 
@@ -184,6 +184,7 @@ pub struct IpGeoChecker<T> {
 
 impl<T: GetGeoIpInfo + Clone> IpGeoChecker<T> {
     /// Create a new instance of the IpGeoChecker
+    #[allow(clippy::new_ret_no_self)]
     pub fn new() -> IpGeoCheckerBuilder {
         IpGeoCheckerBuilder::new()
     }
@@ -200,9 +201,7 @@ impl<T: GetGeoIpInfo + Clone> IpGeoChecker<T> {
             for geo in &domain.geo_routing {
                 let Some(country_cfg) = test_subnets.get(geo) else {
                     let mut err_data = IpGeoCheckerTestedData::default();
-                    err_data
-                        .set_host(&domain.host)
-                        .set_expected(geo);
+                    err_data.set_host(&domain.host).set_expected(geo);
                     err_data.error = Some(format!(
                         "Missing test_subnets configuration for country '{geo}'"
                     ));

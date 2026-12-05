@@ -10,15 +10,14 @@ pub struct MMDBClient {
 }
 
 impl NewProvider for MMDBClient {
-    fn new(config: &Config) -> Self {
+    fn new(config: &Config) -> anyhow::Result<Self> {
         let mmdb_path = config.mmdb_path.clone().unwrap_or_else(|| {
             env::var("MMDB_PATH").unwrap_or_else(|_| "./mmdb/GeoLite2-City.mmdb".to_string())
         });
-        let reader = maxminddb::Reader::open_readfile(&mmdb_path)
-            .expect("Failed to open MMDB database file");
-        Self {
+        let reader = maxminddb::Reader::open_readfile(&mmdb_path)?;
+        Ok(Self {
             reader: Arc::new(reader),
-        }
+        })
     }
 
     fn get_provider_type(&self) -> String {
@@ -26,7 +25,10 @@ impl NewProvider for MMDBClient {
     }
 }
 
-fn city_to_geoip_response(ip: IpAddr, record: Option<maxminddb::geoip2::City<'_>>) -> GeoIpResponse {
+fn city_to_geoip_response(
+    ip: IpAddr,
+    record: Option<maxminddb::geoip2::City<'_>>,
+) -> GeoIpResponse {
     let Some(record) = record else {
         return GeoIpResponse {
             query: ip.to_string(),
@@ -41,12 +43,7 @@ fn city_to_geoip_response(ip: IpAddr, record: Option<maxminddb::geoip2::City<'_>
         .and_then(|sub| sub.iso_code)
         .unwrap_or_default()
         .to_string();
-    let city = record
-        .city
-        .names
-        .english
-        .unwrap_or_default()
-        .to_string();
+    let city = record.city.names.english.unwrap_or_default().to_string();
 
     GeoIpResponse {
         query: ip.to_string(),
